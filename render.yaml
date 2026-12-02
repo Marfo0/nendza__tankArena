@@ -1,0 +1,6 @@
+services:
+  - type: web
+    name: tanks-arena
+    runtime: static
+    buildCommand: echo "no build needed"
+    staticPublishPath: public

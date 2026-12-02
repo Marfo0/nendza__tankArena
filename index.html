@@ -2,155 +2,80 @@
 <html lang="uk">
 <head>
 <meta charset="utf-8">
-<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
-<title>Танчики — арена</title>
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Танчики онлайн</title>
 <style>
-  :root{--bg:#f1efe9;--fg:#1d1d1b;--mut:#6b6a63;box-sizing:border-box;padding-top:env(safe-area-inset-top,0px);padding-bottom:env(safe-area-inset-bottom,0px)}
-  @media (prefers-color-scheme:dark){:root:not([data-theme="light"]){--bg:#111;--fg:#eee;--mut:#9a9a9a}}
-  :root[data-theme="dark"]{--bg:#111;--fg:#eee;--mut:#9a9a9a}
-  html{scroll-padding-top:env(safe-area-inset-top,0px)}
-  body{margin:0;background:var(--bg);color:var(--fg);font:15px/1.4 ui-monospace,Menlo,Consolas,monospace;display:flex;flex-direction:column;align-items:center;gap:10px;padding:14px}
+  [hidden]{display:none!important}
+  body{margin:0;background:#111;color:#eee;font:15px/1.4 ui-monospace,Menlo,Consolas,monospace;display:flex;flex-direction:column;align-items:center;gap:10px;padding:14px}
   canvas{width:min(92vw,76vh,832px);aspect-ratio:1;image-rendering:pixelated;background:#000;border:4px solid #555;outline:none}
-  #hud{font-weight:bold;text-align:center}
-  small{color:var(--mut);text-align:center}
+  input,button{font:inherit;padding:6px 10px;border-radius:4px;border:1px solid #666;background:#222;color:#eee}
+  button{cursor:pointer} button.on{background:#e8d44d;color:#000}
+  #lobby,#join{display:flex;flex-direction:column;align-items:center;gap:10px} #opts{display:flex;flex-wrap:wrap;gap:6px;justify-content:center}
+  #hud{font-weight:bold;text-align:center} small{color:#999;text-align:center}
 </style>
 </head>
 <body>
+<h2>🪖 Танчики онлайн</h2>
+<div id="join"><div><input id="name" placeholder="Твоє ім’я" maxlength="12"> <input id="room" placeholder="Код кімнати" maxlength="8" size="8"> <button id="go">Зайти</button></div></div>
+<div id="lobby" hidden>
+  <div id="invite"></div><div id="plist"></div><div id="opts"></div>
+  <button id="start" hidden>▶ Старт</button><div id="wait"></div>
+</div>
 <div id="hud"></div>
-<canvas id="cv" width="512" height="512" tabindex="0"></canvas>
-<small>Стрілки / WASD — їхати · Пробіл — стріляти · P — пауза · R — рестарт · 1–4 — вибір карти<br>
-🛡 щит (1 влучання або 8 с) · ★ зірка (ранг до 4) · ⚡ швидкість (10 с) · ❄ заморозка суперників (3,5 с)<br>Спершу клікни по грі, щоб вона приймала клавіші</small>
+<canvas id="cv" width="512" height="512" tabindex="0" hidden></canvas>
+<button id="again" hidden>Ще раз (повернутись у лобі)</button>
+<small>Стрілки / WASD — їхати · Пробіл — стріляти<br>🛡 щит · ★ зірка (ранг до 4) · ⚡ швидкість · ❄ заморозка суперників</small>
 <script>
 const C = 16, N = 32, S = N, T = 30, W = C * N, DX = [0, 1, 0, -1], DY = [-1, 0, 1, 0];
 // чверть карти в блоках 2x2 клітинки, відображається дзеркально в обидва боки
-const MAPS = [
-  ['...S....', '.B..B.G.', '....B.G.', 'S.S.W..B', '.BB.W.B.', '...GB...', 'G.B...S.', 'G.B..BB.'],
-  ['..B.....', '.B..BBB.', '.B.G..B.', '..BB.G..', 'B....BB.', '.BB.B...', '..G.B.B.', 'B...B..G'],
-  ['.S......', '.S.BB.S.', '....G.S.', 'BB.WW...', '...W..B.', '.G..S.B.', '.G.B..BB', '...B..G.'],
-  ['....S...', '.GG..GG.', '.G.B..G.', '..BBS...', 'S..B.GG.', '.GG....B', '.B.BG...', '..G...B.']
-];
 const MNAMES = ['Арена', 'Цегляний лабіринт', 'Фортеця', 'Зарості'];
-const SP = [[1, 1], [W - T - 1, 1], [1, W - T - 1], [W - T - 1, W - T - 1]];
 const COL = [['#e8d44d', '#9a8a1e'], ['#4dd2e8', '#1e8a9a'], ['#e8604d', '#9a2e1e'], ['#6fe84d', '#3e9a1e']];
-const NAMES = ['Ти', 'Бот 1', 'Бот 2', 'Бот 3'];
-const BSP = [0, 6, 9, 11, 11]; // швидкість кулі за рангом
-const cv = document.getElementById('cv'), g = cv.getContext('2d'), hud = document.getElementById('hud');
-let mapIdx = 0, map, sb, hp, ts, bl, pu, puCd, gt = 0, state = 'start', winner = null, paused = false, frame = 0;
-const held = []; let fire = false;
+const $ = id => document.getElementById(id), esc = s => s.replace(/[&<>"]/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' }[c]));
+const cv = $('cv'), g = cv.getContext('2d'), hud = $('hud');
+let ws, me = -1, host = false, map = [], sb = [], ts = [], bl = [], pu = [], state = 'join', winner = -1, names = {}, mapIdx = 0, frame = 0, lastHud = '';
+setInterval(() => frame++, 33);
+try { $('name').value = localStorage.getItem('tn') || ''; } catch {}
+$('room').value = (new URLSearchParams(location.search).get('room') || Math.random().toString(36).slice(2, 6)).toUpperCase();
 
-function init() {
-  map = []; hp = new Float32Array(N * N);
-  for (let y = 0; y < N; y++) for (let x = 0; x < N; x++) {
-    const bx = x >> 1, by = y >> 1;
-    map.push(MAPS[mapIdx][Math.min(by, 15 - by)][Math.min(bx, 15 - bx)]); hp[y * N + x] = 1;
-  }
-  sb = new Uint8Array(S * S); // цегла (1) і залізо (2) зберігаються чвертями блоку (8x8 px)
-  for (let i = 0; i < map.length; i++) {
-    const v = map[i] === 'B' ? 1 : map[i] === 'S' ? 2 : 0;
-    if (!v) continue;
-    const cx = i % N, cy = Math.floor(i / N);
-    sb[i] = v;
-    map[i] = '.';
-  }
-  ts = SP.map((p, i) => ({ id: i, x: p[0], y: p[1], dir: i % 2 ? 3 : 1, d: -1, cd: 0, alive: true, rank: 1, ar: 0, sh: 0, bo: 0, fr: 0, inv: 60, t: 0, blocked: false, bot: i > 0 }));
-  bl = []; pu = []; puCd = 909; gt = 0; winner = null; paused = false;
-  spawnPu(150); spawnPu(150); // на старті 2 бонуси, до яких треба доїхати
+function show(v) {
+  state = v;
+  $('join').hidden = v !== 'join'; $('lobby').hidden = v !== 'lobby';
+  cv.hidden = hud.hidden = !(v === 'play' || v === 'over'); $('again').hidden = !(v === 'over' && host);
 }
-init();
+const send = o => { if (ws && ws.readyState === 1) ws.send(JSON.stringify(o)); };
+$('go').onclick = () => {
+  const name = $('name').value.trim() || 'Гравець', room = $('room').value.trim() || 'MAIN';
+  try { localStorage.setItem('tn', name); } catch {}
+  ws = new WebSocket((location.protocol === 'https:' ? 'wss://' : 'ws://') + location.host);
+  ws.onopen = () => send({ t: 'join', room, name });
+  ws.onmessage = e => on(JSON.parse(e.data));
+  ws.onclose = () => { if (state !== 'join') alert('З’єднання втрачено — онови сторінку'); };
+};
+$('start').onclick = () => send({ t: 'start' });
+$('again').onclick = () => send({ t: 'again' });
 
-const hitsMap = (x, y) => {
-  for (let cy = Math.floor(y / C); cy <= Math.floor((y + T - 1) / C); cy++)
-    for (let cx = Math.floor(x / C); cx <= Math.floor((x + T - 1) / C); cx++)
-      if ('BSW'.includes(map[cy * N + cx])) return true;
-  return false;
-};
-const can = (t, x, y) => {
-  if (x < 0 || y < 0 || x + T > W || y + T > W || hitsMap(x, y) || hitsSub(x, y)) return false;
-  return !ts.some(o => o !== t && o.alive && Math.abs(o.x - x) < T && Math.abs(o.y - y) < T);
-};
-function move(t) {
-  if (t.d < 0) return true;
-  if (t.d % 2 !== t.dir % 2) { // вирівнювання по сітці при повороті
-    const sx = t.d % 2 === 0 ? Math.round(t.x / 8) * 8 : t.x, sy = t.d % 2 === 1 ? Math.round(t.y / 8) * 8 : t.y;
-    if (can(t, sx, sy)) { t.x = sx; t.y = sy; }
-  }
-  t.dir = t.d;
-  const sp = t.bo > 0 ? 3 : 2, nx = t.x + DX[t.d] * sp, ny = t.y + DY[t.d] * sp;
-  if (can(t, nx, ny)) { t.x = nx; t.y = ny; return true; }
-  return false;
+function on(m) {
+  if (m.t === 'lobby') {
+    me = m.you; host = m.host; show('lobby');
+    $('invite').textContent = 'Запроси друзів: ' + location.origin + '/?room=' + m.code;
+    $('plist').innerHTML = m.players.map(p => `<div style="color:${COL[p.slot][0]}">● ${esc(p.name)}${p.slot === me ? ' (ти)' : ''}${p.host ? ' ★ хост' : ''}</div>`).join('');
+    $('opts').innerHTML = host
+      ? MNAMES.map((n, i) => `<button class="${i === m.map ? 'on' : ''}" onclick="send({t:'map',i:${i}})">${i + 1}. ${n}</button>`).join('') +
+        `<label><input type="checkbox" ${m.bots ? 'checked' : ''} onchange="send({t:'bots',v:this.checked})"> боти на вільних місцях</label>`
+      : `Карта: ${MNAMES[m.map]} · боти: ${m.bots ? 'так' : 'ні'}`;
+    $('start').hidden = !host; $('wait').textContent = host ? '' : 'Чекаємо, поки хост почне гру…';
+  } else if (m.t === 'go') {
+    map = m.w.split(''); sb = m.sb.split('').map(Number); names = m.n; mapIdx = m.map; ts = []; bl = []; pu = []; winner = -1;
+    show('play'); cv.focus();
+  } else if (m.t === 's') {
+    ts = m.p.map(a => ({ id: a[0], x: a[1], y: a[2], dir: a[3], alive: a[4], rank: a[5], ar: a[6], sh: a[7], bo: a[8], fr: a[9], inv: a[10] }));
+    bl = m.b.map(a => ({ x: a[0], y: a[1] })); pu = m.u.map(a => ({ x: a[0], y: a[1], type: a[2] }));
+    for (const k of m.c) sb[k] = 0;
+    if (m.st === 'over' && state !== 'over') { winner = m.w; show('over'); }
+  } else if (m.t === 'err') alert(m.msg);
 }
-function shoot(t) {
-  if (t.fr > 0 || t.cd > 0 || bl.filter(b => b.o === t).length >= t.rank) return;
-  bl.push({ x: t.x + T / 2, y: t.y + T / 2, d: t.dir, o: t, s: BSP[t.rank], r: t.rank });
-  t.cd = [0, 14, 10, 7, 5][t.rank];
-}
-function hit(t) {
-  if (t.inv > 0) return;
-  if (t.sh > 0) { t.sh = 0; return; }   // щит поглинає одне влучання
-  if (t.rank === 4 && t.ar > 0) { t.ar--; return; } if (t.rank > 1) { t.rank--; return; } // кожне влучання знижує ранг
-  t.alive = false;
-}
-const near = (t, list) => list.reduce((b, o) => !b || Math.abs(o.x - t.x) + Math.abs(o.y - t.y) < Math.abs(b.x - t.x) + Math.abs(b.y - t.y) ? o : b, null);
-function ai(t) {
-  if (--t.t <= 0 || t.blocked) {
-    const r = Math.random(), foes = ts.filter(o => o !== t && o.alive);
-    const tg = r < 0.7 ? near(t, foes) : (pu.length ? near(t, pu) : near(t, foes));
-    if (tg && r < 0.85) {
-      const dx = tg.x - t.x, dy = tg.y - t.y;
-      let d = Math.abs(dx) > Math.abs(dy) ? (dx > 0 ? 1 : 3) : (dy > 0 ? 2 : 0);
-      if (Math.random() < 0.35) d = (d + (Math.random() < 0.5 ? 1 : 3)) % 4;
-      t.d = d;
-    } else t.d = Math.floor(Math.random() * 4);
-    t.t = 20 + Math.floor(Math.random() * 50);
-  }
-  for (const o of ts) if (o !== t && o.alive) { // стріляє, коли ворог на лінії вогню
-    const v = t.dir % 2 === 0;
-    if ((v && Math.abs(o.x - t.x) < T && (t.dir === 0 ? o.y < t.y : o.y > t.y)) || (!v && Math.abs(o.y - t.y) < T && (t.dir === 1 ? o.x > t.x : o.x < t.x)))
-      if (Math.random() < 0.25) shoot(t);
-  }
-  if (Math.random() < 0.015) shoot(t);
-}
-function spawnPu(d = 44) {
-  for (let k = 0; k < 80; k++) {
-    const bx = Math.floor(Math.random() * 16), by = Math.floor(Math.random() * 16), x = bx * 32 + 16, y = by * 32 + 16;
-    const free = [0, 1].every(a => [0, 1].every(b => emptyCell(bx * 2 + b, by * 2 + a)));
-    if (free && !pu.some(p => p.x === x && p.y === y) && !ts.some(t => t.alive && Math.abs(t.x + 15 - x) < d && Math.abs(t.y + 15 - y) < d)) {
-      pu.push({ x, y, type: ['shield', 'star', 'speed', 'freeze'][Math.floor(Math.random() * 4)] }); return;
-    }
-  }
-}
-function pick(t) {
-  pu = pu.filter(p => {
-    if (Math.abs(t.x + 15 - p.x) > 22 || Math.abs(t.y + 15 - p.y) > 22) return true;
-    if (p.type === 'shield') t.sh = 240;
-    else if (p.type === 'star') { if (t.rank < 4) { t.rank++; if (t.rank === 4) t.ar = 1; } }
-    else if (p.type === 'freeze') { for (const o of ts) if (o !== t && o.alive) o.fr = 106; }
-    else t.bo = 300;
-    return false;
-  });
-}
-function hitsSub(x, y) {
-  for (let sy = Math.floor(y / C); sy <= Math.floor((y + T - 1) / C); sy++)
-    for (let sx = Math.floor(x / C); sx <= Math.floor((x + T - 1) / C); sx++)
-      if (sb[sy * S + sx]) return true;
-  return false;
-}
-function emptyCell(cx, cy) {
-  return map[cy * N + cx] === '.' && !sb[cy * N + cx];
-}
-// Покриття блоку кулею: ранг 1 — 1 чверть; ранг 2 — 2 чверті (повздовж краю блоку лише 1);
-// ранг 3–4 — на всю глибину блоку (повністю, якщо по центру, і напів, якщо біля краю); залізо лише ранг 4
-function hitBlock(b, sx, sy, v) {
-  if (v === 2 && b.r < 4) return;
-  const vert = b.d % 2 === 0, lat = vert ? b.x : b.y, m = ((lat % 32) + 32) % 32;
-  const mid = m >= 8 && m < 24, li = m >= 16 ? 1 : 0, both = mid, deep = false;
-  const bx = sx >> 1, by = sy >> 1, row = vert ? sy & 1 : sx & 1;
-  for (let a = 0; a < 2; a++) for (let l = 0; l < 2; l++) {
-    if (!(both || l === li) || (!deep && a !== row)) continue;
-    const k = (by * 2 + (vert ? a : l)) * S + bx * 2 + (vert ? l : a);
-    if (sb[k] === v || (b.r === 4 && sb[k])) sb[k] = 0;
-  }
-}
+
+// ---- графіка (та сама, що в одиночній грі) ----
 function drawSub() {
   for (let sy = 0; sy < S; sy++) for (let sx = 0; sx < S; sx++) {
     const v = sb[sy * S + sx]; if (!v) continue;
@@ -159,43 +84,6 @@ function drawSub() {
     else { for (let a = 0; a < 2; a++) for (let l = 0; l < 2; l++) { const X = x + l * 8, Y = y + a * 8; g.fillStyle = '#667'; g.fillRect(X, Y, 8, 8); g.fillStyle = '#cdd'; g.fillRect(X + 1, Y + 1, 6, 6); g.fillStyle = '#99a'; g.fillRect(X + 2, Y + 2, 4, 4); } }
   }
 }
-function sub(b, s) {
-  b.x += DX[b.d] * s; b.y += DY[b.d] * s;
-  const cx = Math.floor(b.x / C), cy = Math.floor(b.y / C);
-  if (b.x < 0 || b.y < 0 || cx >= N || cy >= N) return false;
-  const sx = cx, sy = cy, v = sb[cy * S + cx];
-  if (v) {
-    hitBlock(b, sx, sy, v);
-    
-    return false;
-  }
-  for (const t of ts) if (t.alive && t !== b.o && b.x > t.x && b.x < t.x + T && b.y > t.y && b.y < t.y + T) { hit(t); return false; }
-  return true;
-}
-function step() {
-  for (const t of ts) {
-    if (!t.alive) continue;
-    for (const k of ['cd', 'inv', 'sh', 'bo', 'fr']) if (t[k] > 0) t[k]--;
-    if (t.fr > 0) { /* заморожений: не рухається і не стріляє */ } else if (t.bot) { ai(t); t.blocked = !move(t); } else { t.d = held.length ? held[held.length - 1] : -1; move(t); if (fire) shoot(t); }
-    pick(t);
-  }
-  gt++;
-  if (--puCd <= 0) { // 1 бонус раз на 30 с; після 1 хв гри — по 2 бонуси раз на 26 с
-    const late = gt >= 1818; puCd = late ? 796 : 909;
-    for (let k = 0; k < (late ? 2 : 1); k++) if (pu.length < 6) spawnPu();
-  }
-  for (const a of bl) for (const b of bl) if (a.o !== b.o && Math.abs(a.x - b.x) < 6 && Math.abs(a.y - b.y) < 6) a.dead = b.dead = true;
-  bl = bl.filter(b => {
-    if (b.dead) return false;
-    const n = Math.ceil(b.s / 3);
-    for (let k = 0; k < n; k++) if (!sub(b, b.s / n)) return false;
-    return true;
-  });
-  const alive = ts.filter(t => t.alive);
-  if (alive.length <= 1) { state = 'over'; winner = alive[0] || null; }
-}
-
-// ---- графіка (власна, піксельна) ----
 function tile(c, x, y, h) {
   if (c === 'B') {
     g.fillStyle = '#b5502a'; g.fillRect(x, y, C, C);
@@ -273,47 +161,43 @@ function msg(a, b) {
   g.textAlign = 'center'; g.fillStyle = '#e8d44d'; g.font = 'bold 26px monospace'; g.fillText(a, W / 2, 238);
   g.fillStyle = '#fff'; g.font = '14px monospace'; g.fillText(b, W / 2, 272);
 }
-let lastHud = '';
 function draw() {
-  g.fillStyle = '#000'; g.fillRect(0, 0, W, W);
-  for (let i = 0; i < map.length; i++) if (map[i] !== 'G') tile(map[i], (i % N) * C, Math.floor(i / N) * C, hp[i]);
-  drawSub();
-  pu.forEach(puDraw);
-  g.fillStyle = '#fff'; for (const b of bl) g.fillRect(b.x - 2, b.y - 2, 4, 4);
-  ts.forEach(tank);
-  for (let i = 0; i < map.length; i++) if (map[i] === 'G') tile('G', (i % N) * C, Math.floor(i / N) * C, 1);
-  g.textAlign = 'center';
-  if (state === 'play' && !ts[0].alive) { g.fillStyle = '#fff'; g.font = '13px monospace'; g.fillText('Тебе знищено — дивись фінал · R — рестарт', W / 2, 18); }
-  if (state === 'start') msg('ТАНЧИКИ: АРЕНА', 'Вбий усіх і виживи · Enter або клік — старт');
-  else if (state === 'over') msg(winner === ts[0] ? 'ПЕРЕМОГА!' : winner ? 'Переміг ' + NAMES[winner.id] : 'Нічия', 'Enter або R — ще раз');
-  else if (paused) msg('ПАУЗА', 'P — продовжити');
-  const h = ts.map(t => `<span style="color:${COL[t.id][0]}">${NAMES[t.id]} ${t.alive ? '★' + t.rank + (t.sh > 0 ? ' 🛡' : '') + (t.bo > 0 ? ' ⚡' : '') + (t.fr > 0 ? ' ❄' : '') : '✖'}</span>`).join(' · ');
-  const hh = h + ' · карта ' + (mapIdx + 1) + ': ' + MNAMES[mapIdx];
-  if (hh !== lastHud) { hud.innerHTML = hh; lastHud = hh; }
+  if (state === 'play' || state === 'over') {
+    g.fillStyle = '#000'; g.fillRect(0, 0, W, W);
+    for (let i = 0; i < map.length; i++) if (map[i] !== 'G') tile(map[i], (i % N) * C, Math.floor(i / N) * C, 1);
+    drawSub();
+    pu.forEach(puDraw);
+    g.fillStyle = '#fff'; for (const b of bl) g.fillRect(b.x - 2, b.y - 2, 4, 4);
+    ts.forEach(tank);
+    for (let i = 0; i < map.length; i++) if (map[i] === 'G') tile('G', (i % N) * C, Math.floor(i / N) * C, 1);
+    g.textAlign = 'center';
+    const mine = ts.find(t => t.id === me);
+    if (state === 'play' && mine && !mine.alive) { g.fillStyle = '#fff'; g.font = '13px monospace'; g.fillText('Тебе знищено — дивись фінал', W / 2, 18); }
+    if (state === 'over') msg(winner === me ? 'ПЕРЕМОГА!' : winner >= 0 ? 'Переміг ' + names[winner] : 'Нічия', host ? 'Натисни «Ще раз» під полем' : 'Чекаємо хоста…');
+    const h = ts.map(t => `<span style="color:${COL[t.id][0]}">${esc(names[t.id] || '')} ${t.alive ? '★' + t.rank + (t.sh > 0 ? ' 🛡' : '') + (t.bo > 0 ? ' ⚡' : '') + (t.fr > 0 ? ' ❄' : '') : '✖'}</span>`).join(' · ') + ' · ' + MNAMES[mapIdx];
+    if (h !== lastHud) { hud.innerHTML = h; lastHud = h; }
+  }
+  requestAnimationFrame(draw);
 }
+draw();
 
 // ---- керування ----
 const KEYS = { ArrowUp: 0, KeyW: 0, ArrowRight: 1, KeyD: 1, ArrowDown: 2, KeyS: 2, ArrowLeft: 3, KeyA: 3 };
-function start() { init(); state = 'play'; cv.focus(); }
+const held = []; let fire = false, last = '';
+function sendIn() {
+  const o = { t: 'in', d: held.length ? held[held.length - 1] : -1, f: fire }, s = JSON.stringify(o);
+  if (s !== last) { send(o); last = s; }
+}
 addEventListener('keydown', e => {
-  if (e.code in KEYS) { e.preventDefault(); if (!held.includes(KEYS[e.code])) held.push(KEYS[e.code]); }
-  else if (e.code === 'Space') { e.preventDefault(); fire = true; }
-  else if (/^(Digit|Numpad)[1-4]$/.test(e.code)) { mapIdx = +e.code.slice(-1) - 1; start(); }
-  else if (e.code === 'KeyR' || (e.code === 'Enter' && state !== 'play')) start();
-  else if (e.code === 'KeyP' && state === 'play') paused = !paused;
+  if (e.target.tagName === 'INPUT' || (state !== 'play' && state !== 'over')) return;
+  if (e.code in KEYS) { e.preventDefault(); if (!held.includes(KEYS[e.code])) held.push(KEYS[e.code]); sendIn(); }
+  else if (e.code === 'Space') { e.preventDefault(); fire = true; sendIn(); }
 });
 addEventListener('keyup', e => {
-  if (e.code in KEYS) { const i = held.indexOf(KEYS[e.code]); if (i > -1) held.splice(i, 1); }
-  else if (e.code === 'Space') fire = false;
+  if (e.code in KEYS) { const i = held.indexOf(KEYS[e.code]); if (i > -1) held.splice(i, 1); sendIn(); }
+  else if (e.code === 'Space') { fire = false; sendIn(); }
 });
-cv.addEventListener('click', () => { cv.focus(); if (state !== 'play') start(); });
-
-let acc = 0, prev = performance.now();
-(function loop(now) {
-  acc += Math.min(now - prev, 100); prev = now;
-  while (acc >= 33) { acc -= 33; frame++; if (state === 'play' && !paused) step(); }
-  draw(); requestAnimationFrame(loop);
-})(prev);
+cv.addEventListener('click', () => cv.focus());
 </script>
 </body>
 </html>

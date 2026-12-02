@@ -3,4 +3,4 @@ services:
     name: tanks-arena
     runtime: static
     buildCommand: echo "no build needed"
-    staticPublishPath: public
+    staticPublishPath: .
